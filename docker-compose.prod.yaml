@@ -2,6 +2,8 @@ services:
   web:
     build: .
     env_file: .env.prod
+    image: jisan11/night_watch_fraud_engine:latest
+    container_name: night_watch_fraud_engine
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
