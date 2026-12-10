@@ -1,49 +1,20 @@
-#############################
-# STAGE 1: Build Dependencies
-#############################
-FROM python:3.12-alpine AS builder
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    UV_PROJECT_ENVIRONMENT="/venv" 
-
+FROM python:3.12-slim AS builder
+COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/venv UV_LINK_MODE=copy
 WORKDIR /app
-
-RUN apk add --no-cache build-base libpq-dev libffi-dev
-
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-dev
+RUN uv sync --locked --no-dev --no-install-project
 
-COPY . .
-RUN uv sync --frozen --no-dev
-
-#############################
-# STAGE 2: Runtime
-#############################
-FROM python:3.12-alpine AS final
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PATH="/venv/bin:$PATH" \
-    VIRTUAL_ENV="/venv"
-    
-
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH=/venv/bin:$PATH \
+    DJANGO_SETTINGS_MODULE=config.settings.production
+RUN useradd --uid 10001 --no-create-home app
 WORKDIR /app
-
-RUN apk add --no-cache libpq
-
-RUN addgroup -S appuser && adduser -S -G appuser appuser
-
-COPY --from=builder --chown=appuser:appuser /app /app
-COPY --from=builder --chown=appuser:appuser /venv /venv 
-
-RUN mkdir -p /app/staticfiles /app/media \
-    && chown -R appuser:appuser /app/staticfiles /app/media
-
-USER appuser
-
+COPY --from=builder /venv /venv
+COPY config config
+COPY nightwatch nightwatch
+USER app
 EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=4s --start-period=10s \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+CMD ["python", "-m", "uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-graceful-shutdown", "10"]

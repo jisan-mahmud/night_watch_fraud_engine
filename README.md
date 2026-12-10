@@ -1,61 +1,72 @@
-# Django + uv API Starter
+# Night Watch AI
 
-A Django REST Framework starter with JWT authentication, OpenAPI documentation, SQLite for local development, and optional PostgreSQL through Docker Compose.
+Night Watch AI is a Django ASGI backend for Mission 01 of the RUET CSE Fest 2K27 Byte City AI Hackathon. It processes synthetic banking events in sequence, compiles the risk desk's English rules, and applies the resulting decisions to an isolated ledger for each night.
 
-## Requirements
+## Run locally
 
-- Python 3.12+
-- uv
-- Docker Compose (optional)
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
-## Local Development
-
-Create a local environment file. `python-decouple` reads `.env` when running Django directly:
-
-```bash
-cp .env.example .env
+```sh
+uv sync --locked --python 3.12
+uv run python manage.py check
+uv run uvicorn config.asgi:application --workers 1
 ```
 
-The project selects SQLite automatically when `POSTGRES_DB` is unset or empty. Since `.env.example` includes PostgreSQL settings for Docker, remove or leave `POSTGRES_DB` blank in `.env` to use SQLite locally.
+| Method | Path | Reply |
+| --- | --- | --- |
+| GET | `/health` | HTTP 200 with `{"status":"ok"}` |
+| POST | `/decide` | Direct JSON response for one event. See [Night 0](docs/Night_Watch_Night_0.json) for valid payloads and exact response examples. |
 
-```bash
-uv sync
-uv run python manage.py migrate
-uv run python manage.py createsuperuser
-uv run python manage.py runserver
+Start with a `SESSION_START` at sequence 1. A valid non-money event normally returns:
+
+```json
+{"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
 ```
 
-The app is available at `http://127.0.0.1:8000/`.
+An event arriving after its sequence was skipped returns HTTP 409 with `{"error":"STALE_SEQ"}`.
 
-## Docker Compose
+## How events are processed
 
-Compose expects `.env.local` and uses the `db` service as the PostgreSQL host:
-
-```bash
-cp .env.example .env.local
+```mermaid
+flowchart LR
+    API[Async Django view] --> V[JSON and schema validation]
+    V --> S[Session delivery coordinator]
+    S --> R[Cached response or ordered event]
+    R --> B[Bank ledger and rule engine]
+    B --> H[Session history indexes]
+    H --> B
 ```
 
-Compose provides `POSTGRES_DB` and the other database variables, so the app selects PostgreSQL automatically. Start the local stack:
+```mermaid
+flowchart TD
+    A[Ordered money event] --> B{Incoming credit?}
+    B -- Yes --> C[Credit and approve]
+    B -- No --> D{Frozen or insufficient funds?}
+    D -- Yes --> E[System decline]
+    D -- No --> F[Evaluate compiled rules]
+    F --> G[Check HOLD capacity and apply FREEZE]
+    G --> H[Apply ledger effects]
+    H --> I[Cache response and index event]
+    C --> I
+    E --> I
+```
 
-```bash
+The coordinator caches responses by session and sequence, buffers out-of-order requests, and lets pending duplicates await the same response. The ledger reserves HOLD amounts and lets analyst verdicts release or capture those reservations. Rule updates replace the active ruleset after successful compilation. Indexed history remains available to the replacement rules.
+
+The deterministic compiler understands supported English phrasing and preserves quoted literals. Set `LLM_URL`, `LLM_MODEL` and optionally `LLM_API_KEY` to enable fallback through a compatible chat-completions endpoint. The fallback receives rule text and the official keyword reference. Transaction payloads stay in the service. Both translation paths produce a validated AST for deterministic evaluation.
+
+## Run verification
+
+```sh
+uv run pytest -q
+uv run python scripts/replay_night.py
+uv run python scripts/smoke_test.py http://127.0.0.1:8000
+uv run python -m scripts.benchmark
 docker compose -f docker-compose.local.yaml up --build
 ```
 
-The API is exposed at `http://localhost:8007/`. The web container checks `/health/`; that endpoint returns `503` if the configured database is unavailable.
+See [architecture](docs/ARCHITECTURE.md), [requirements coverage](docs/REQUIREMENTS_MATRIX.md), [measured results](docs/IMPLEMENTATION_REPORT.md), and [HTTPS deployment](docs/DEPLOYMENT.md).
 
+Sessions and responses live in memory and require a single worker. A process restart loses active sessions. The deterministic compiler's coverage of arbitrary paraphrases is unverified. The official specification leaves conflicting matched decisions underspecified. The precedence used here is documented in the requirements matrix.
 
-
-## API Reference
-
-- Swagger UI: `/api/docs/`
-- OpenAPI schema: `/api/schema/`
-- ReDoc: `/api/redoc/`
-- Health: `/health/`
-
-## Stack
-
-- Django and Django REST Framework
-- Simple JWT
-- drf-spectacular
-- PostgreSQL with psycopg, or SQLite for local development
-- uv, Gunicorn, and WhiteNoise
+Django, Uvicorn, and HTTPX are used at runtime. Pytest, pytest-django, and pytest-asyncio are used in verification. OpenAI Codex assisted with implementation, testing, and documentation.

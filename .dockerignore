@@ -18,3 +18,7 @@ wheels/
 db.sqlite3
 staticfiles/
 media/
+
+.env
+.env.*
+.git
