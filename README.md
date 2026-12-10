@@ -1,8 +1,12 @@
 # Night Watch AI
 
-Night Watch AI is a Django ASGI backend for Mission 01 of the RUET CSE Fest 2K27 Byte City AI Hackathon. It processes synthetic banking events in sequence, compiles the risk desk's English rules, and applies the resulting decisions to an isolated ledger for each night.
+**Byte City AI Hackathon · RUET CSE Fest 2K27 · Mission 01 Online Preliminary**
 
-## Run locally
+Night Watch AI is a Django ASGI backend for a simulated banking night. It processes synthetic banking events in sequence, compiles the risk desk's English rules, and applies the resulting decisions to an isolated ledger for each night.
+
+## 01 · Local setup
+
+Use the commands below from the repository root.
 
 Use Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
@@ -12,12 +16,23 @@ uv run python manage.py check
 uv run uvicorn config.asgi:application --workers 1
 ```
 
+The local server defaults to `http://127.0.0.1:8000`. Keep it running while you send requests from another terminal. [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+
+## 02 · API contract
+
 | Method | Path | Reply |
 | --- | --- | --- |
 | GET | `/health` | HTTP 200 with `{"status":"ok"}` |
 | POST | `/decide` | Direct JSON response for one event. See [Night 0](docs/Night_Watch_Night_0.json) for valid payloads and exact response examples. |
 
-Start with a `SESSION_START` at sequence 1. A valid non-money event normally returns:
+Start with a `SESSION_START` at sequence 1. It carries the opening balances, HOLD capacity, gap timeout, and initial English ruleset. The commands below check health and send the official Night 0 fixture over HTTP.
+
+```sh
+curl -fsS http://127.0.0.1:8000/health
+uv run python scripts/replay_night.py --url http://127.0.0.1:8000
+```
+
+A successful `SESSION_START` returns HTTP 200 with this acknowledgment.
 
 ```json
 {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
@@ -25,7 +40,7 @@ Start with a `SESSION_START` at sequence 1. A valid non-money event normally ret
 
 An event arriving after its sequence was skipped returns HTTP 409 with `{"error":"STALE_SEQ"}`.
 
-## How events are processed
+## 03 · Processing and rule compilation
 
 ```mermaid
 flowchart LR
@@ -55,18 +70,36 @@ The coordinator caches responses by session and sequence, buffers out-of-order r
 
 The deterministic compiler understands supported English phrasing and preserves quoted literals. Set `LLM_URL`, `LLM_MODEL` and optionally `LLM_API_KEY` to enable fallback through a compatible chat-completions endpoint. The fallback receives rule text and the official keyword reference. Transaction payloads stay in the service. Both translation paths produce a validated AST for deterministic evaluation.
 
-## Run verification
+## 04 · Verification
+
+Run the replay and smoke tests against the running app. Use a fresh server for a replay that exercises the original event processing path.
 
 ```sh
 uv run pytest -q
-uv run python scripts/replay_night.py
 uv run python scripts/smoke_test.py http://127.0.0.1:8000
 uv run python -m scripts.benchmark
 docker compose -f docker-compose.local.yaml up --build
 ```
 
-See [architecture](docs/ARCHITECTURE.md), [requirements coverage](docs/REQUIREMENTS_MATRIX.md), [measured results](docs/IMPLEMENTATION_REPORT.md), and [HTTPS deployment](docs/DEPLOYMENT.md).
+The local Uvicorn run passed all 41 Night 0 checks and all 181 benchmark requests. Public deployment, a live model provider, and hidden grader results remain unverified. [Implementation report](docs/IMPLEMENTATION_REPORT.md) · [Requirements matrix](docs/REQUIREMENTS_MATRIX.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Sessions and responses live in memory and require a single worker. A process restart loses active sessions. The deterministic compiler's coverage of arbitrary paraphrases is unverified. The official specification leaves conflicting matched decisions underspecified. The precedence used here is documented in the requirements matrix.
+## 05 · Deployment and submission
 
-Django, Uvicorn, and HTTPX are used at runtime. Pytest, pytest-django, and pytest-asyncio are used in verification. OpenAI Codex assisted with implementation, testing, and documentation.
+- Deploy a single Uvicorn worker behind Nginx, configure the production environment from `.env.example`, and verify `/health` and `/decide` from outside the host. Sessions and cached responses live in memory and are lost on restart. [HTTPS deployment guide](docs/DEPLOYMENT.md)
+- Submit the public HTTPS base URL, the GitHub repository with organizer access, the exact deployed commit hash, and the explanation video. The Mission 01 deadline shown in the problem statement is 10:00 PM Bangladesh time on December 10, 2026. Keep the submitted version unchanged after the deadline. [Byte City Rulebook, §3.1](https://csefest.ruet.ac.bd/media/documents/2026-12/968f6c68-e94f-43de-a58d-06efd47c7ff7.pdf#page=5)
+- The Night Watch problem statement specifies a 48-hour grading window and an eight-second limit per decision request. The general rulebook asks teams to keep the service online and unchanged until finalist announcements. [Byte City Rulebook, §3.1](https://csefest.ruet.ac.bd/media/documents/2026-12/968f6c68-e94f-43de-a58d-06efd47c7ff7.pdf#page=5)
+
+## 06 · Tech stack and credits
+
+| Component | Used for |
+| --- | --- |
+| Python 3.12 and asyncio | Event coordination and banking logic |
+| Django 5.2 and Uvicorn | Async API views and ASGI serving |
+| HTTPX | HTTP replay, integration tests, and optional model calls |
+| Pytest, pytest-django, and pytest-asyncio | Automated verification |
+| uv, Docker, Nginx, and GitHub Actions | Dependency locking, packaging, HTTPS proxying, and CI |
+| Night Watch Rule Language and Night 0 | Organizer-provided keyword reference and sample dataset |
+
+**AI tools.** OpenAI Codex assisted with implementation, testing, and documentation. Runtime rule compilation uses a deterministic parser by default. The optional model is selected by the operator through the environment settings documented above.
+
+**Interpretation.** The implementation uses DECLINE > HOLD > APPROVE when matching rules disagree. Deterministic translation coverage is limited to supported wording and the tested examples. [Requirements matrix](docs/REQUIREMENTS_MATRIX.md)
